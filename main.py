@@ -1,16 +1,21 @@
 from datetime import datetime
+import os
 from flask import Flask, jsonify, request
 import mysql.connector
 
 app = Flask(__name__)
 
 DB_CONFIG = {
-    "host": "TVOJ_MYSQL_HOST",
-    "port": 3306,
-    "user": "TVOJ_MYSQL_USER",
-    "password": "TVOJ_MYSQL_PASSWORD",
-    "database": "TVOJ_MYSQL_BAZA",
+    "host": os.environ.get("MYSQLHOST", "TVOJ_MYSQL_HOST"),
+    "port": int(os.environ.get("MYSQLPORT", 3306)),
+    "user": os.environ.get("MYSQLUSER", "TVOJ_MYSQL_USER"),
+    "password": os.environ.get("MYSQLPASSWORD", "TVOJ_MYSQL_PASSWORD"),
+    "database": os.environ.get("MYSQLDATABASE", "TVOJ_MYSQL_BAZA"),
 }
+
+
+def get_conn():
+    return mysql.connector.connect(**DB_CONFIG)
 
 
 def get_conn():
