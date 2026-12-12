@@ -1,1 +1,123 @@
+from datetime import datetime
+from flask import Flask, jsonify, request
+import mysql.connector
 
+app = Flask(__name__)
+
+DB_CONFIG = {
+    "host": "TVOJ_MYSQL_HOST",
+    "port": 3306,
+    "user": "TVOJ_MYSQL_USER",
+    "password": "TVOJ_MYSQL_PASSWORD",
+    "database": "TVOJ_MYSQL_BAZA",
+}
+
+
+def get_conn():
+    return mysql.connector.connect(**DB_CONFIG)
+
+
+@app.post("/login")
+def login_zaposleni():
+    podaci = request.get_json(silent=True) or {}
+    korisnicko_ime = str(podaci.get("korisnicko_ime") or "").strip().lower()
+    lozinka = str(podaci.get("lozinka") or "").strip()
+    device_model = str(podaci.get("device_model") or "").strip()[:100]
+
+    if not korisnicko_ime or not lozinka:
+        return jsonify({"status": "error", "detail": "Unesite korisničko ime i lozinku."}), 400
+
+    conn = get_conn()
+    try:
+        cur = conn.cursor(dictionary=True)
+        cur.execute(
+            """
+            SELECT
+                id,
+                ime_prezime,
+                inicijali,
+                aktivan,
+                korisnicko_ime,
+                lozinka,
+                is_premium,
+                mora_promenu_lozinke
+            FROM zaposleni
+            WHERE LOWER(TRIM(korisnicko_ime)) = %s
+            LIMIT 1
+            """,
+            (korisnicko_ime,),
+        )
+        korisnik = cur.fetchone()
+
+        if not korisnik:
+            return jsonify({"status": "error", "detail": "Pogrešno korisničko ime ili lozinka."}), 401
+
+        if int(korisnik.get("aktivan") or 0) != 1:
+            return jsonify({"status": "error", "detail": "Nalog nije aktivan."}), 403
+
+        if str(korisnik.get("lozinka") or "").strip() != lozinka:
+            return jsonify({"status": "error", "detail": "Pogrešno korisničko ime ili lozinka."}), 401
+
+        sada = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        cur.execute(
+            """
+            UPDATE zaposleni
+            SET device_model = %s,
+                last_seen = %s
+            WHERE id = %s
+            """,
+            (device_model, sada, korisnik["id"]),
+        )
+        conn.commit()
+
+        mora_promenu = bool(int(korisnik.get("mora_promenu_lozinke") or 0) == 1)
+
+        return jsonify({
+            "status": "ok",
+            "id": int(korisnik["id"]),
+            "ime_prezime": korisnik.get("ime_prezime") or "",
+            "inicijali": korisnik.get("inicijali") or "",
+            "is_premium": bool(korisnik.get("is_premium")),
+            "mora_promenu_lozinke": mora_promenu,
+        }), 200
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.post("/change-password")
+def promeni_lozinku():
+    podaci = request.get_json(silent=True) or {}
+    korisnik_id = podaci.get("id")
+    nova_lozinka = str(podaci.get("nova_lozinka") or "").strip()
+
+    if not korisnik_id:
+        return jsonify({"status": "error", "detail": "Nedostaje ID korisnika."}), 400
+
+    if not (4 <= len(nova_lozinka) <= 8):
+        return jsonify({"status": "error", "detail": "Lozinka mora imati između 4 i 8 karaktera."}), 400
+
+    conn = get_conn()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            UPDATE zaposleni
+            SET lozinka = %s,
+                mora_promenu_lozinke = 0
+            WHERE id = %s
+            """,
+            (nova_lozinka, int(korisnik_id)),
+        )
+        conn.commit()
+        if cur.rowcount == 0:
+            return jsonify({"status": "error", "detail": "Korisnik nije pronađen."}), 404
+
+        return jsonify({"status": "ok", "message": "Lozinka je uspešno promenjena."}), 200
+    finally:
+        cur.close()
+        conn.close()
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000, debug=True)
