@@ -1,11 +1,20 @@
 from datetime import datetime
 import os
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, make_response, request
 from flask_cors import CORS
 import mysql.connector
 
 app = Flask(__name__)
-CORS(app, resources={r"/*": {"origins": "*"}})
+CORS(
+    app,
+    resources={
+        r"/*": {
+            "origins": "*",
+            "methods": ["GET", "POST", "OPTIONS"],
+            "allow_headers": ["Content-Type", "Authorization"],
+        }
+    },
+)
 
 DB_CONFIG = {
     "host": os.environ.get("AIVEN_HOST"),
@@ -21,8 +30,12 @@ def get_conn():
     return mysql.connector.connect(**DB_CONFIG)
 
 
-def get_conn():
-    return mysql.connector.connect(**DB_CONFIG)
+@app.after_request
+def add_cors_headers(response):
+    response.headers["Access-Control-Allow-Origin"] = "*"
+    response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+    response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+    return response
 
 
 @app.post("/login")
@@ -93,8 +106,15 @@ def login_zaposleni():
         conn.close()
 
 
-@app.post("/change-password")
+@app.route("/change-password", methods=["POST", "OPTIONS"])
 def promeni_lozinku():
+    if request.method == "OPTIONS":
+        resp = make_response("", 204)
+        resp.headers["Access-Control-Allow-Origin"] = "*"
+        resp.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+        resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+        return resp
+
     podaci = request.get_json(silent=True) or {}
     korisnik_id = podaci.get("id")
     nova_lozinka = str(podaci.get("nova_lozinka") or "").strip()
