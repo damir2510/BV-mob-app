@@ -91,15 +91,13 @@ def login_zaposleni():
         )
         conn.commit()
 
-        mora_promenu = bool(int(korisnik.get("mora_promenu_lozinke") or 0) == 1)
-
         return jsonify({
             "status": "ok",
             "id": int(korisnik["id"]),
             "ime_prezime": korisnik.get("ime_prezime") or "",
             "inicijali": korisnik.get("inicijali") or "",
             "is_premium": bool(korisnik.get("is_premium")),
-            "mora_promenu_lozinke": mora_promenu,
+            "mora_promenu_lozinke": False,
         }), 200
     finally:
         cur.close()
