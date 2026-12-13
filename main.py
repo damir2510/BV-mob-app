@@ -6,11 +6,12 @@ import mysql.connector
 app = Flask(__name__)
 
 DB_CONFIG = {
-    "host": os.environ.get("MYSQLHOST", "TVOJ_MYSQL_HOST"),
-    "port": int(os.environ.get("MYSQLPORT", 3306)),
-    "user": os.environ.get("MYSQLUSER", "TVOJ_MYSQL_USER"),
-    "password": os.environ.get("MYSQLPASSWORD", "TVOJ_MYSQL_PASSWORD"),
-    "database": os.environ.get("MYSQLDATABASE", "TVOJ_MYSQL_BAZA"),
+    "host": os.environ.get("AIVEN_HOST"),
+    "port": int(os.environ.get("AIVEN_PORT", 27698)),
+    "user": os.environ.get("AIVEN_USER"),
+    "password": os.environ.get("AIVEN_PASSWORD"),
+    "database": os.environ.get("AIVEN_DB", "defaultdb"),
+    "ssl_disabled": False,
 }
 
 
