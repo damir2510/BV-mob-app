@@ -1,5 +1,6 @@
 from datetime import datetime
 import os
+import unicodedata
 from flask import Flask, jsonify, make_response, request
 from flask_cors import CORS
 import mysql.connector
@@ -30,12 +31,116 @@ def get_conn():
     return mysql.connector.connect(**DB_CONFIG)
 
 
+def normalizuj_kljuc(tekst):
+    if not tekst:
+        return ""
+    s = str(tekst).strip().lower()
+    zamene = {"č": "c", "ć": "c", "ž": "z", "š": "s", "đ": "dj"}
+    for k, v in zamene.items():
+        s = s.replace(k, v)
+    s = unicodedata.normalize("NFKD", s)
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    return " ".join(s.split())
+
+
 @app.after_request
 def add_cors_headers(response):
     response.headers["Access-Control-Allow-Origin"] = "*"
     response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
     response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
     return response
+
+
+@app.get("/brojevi-posla")
+def get_brojevi_posla():
+    pretraga = normalizuj_kljuc(request.args.get("q", ""))
+
+    conn = get_conn()
+    try:
+        cur = conn.cursor(dictionary=True)
+
+        cur.execute("SELECT ime_prezime, region FROM zaposleni")
+        mapa_regiona = {}
+        for z in cur.fetchall() or []:
+            kljuc = normalizuj_kljuc(z.get("ime_prezime"))
+            if kljuc:
+                mapa_regiona[kljuc] = (z.get("region") or "").strip() or "-"
+
+        cur.execute(
+            """
+            SELECT *
+            FROM Brojevi_posla
+            WHERE LOWER(TRIM(COALESCE(Status_naloga, ''))) LIKE 'otvoren%'
+            ORDER BY Datum DESC, id DESC
+            """
+        )
+
+        redovi = cur.fetchall() or []
+        rezultat = []
+
+        for r in redovi:
+            insp = (r.get("Inspektor") or "").strip()
+            reg = mapa_regiona.get(normalizuj_kljuc(insp), "-")
+            datum_val = r.get("Datum")
+            datum_str = datum_val.strftime("%d.%m.%Y.") if hasattr(datum_val, "strftime") else str(datum_val or "-")
+
+            k1 = (r.get("Klijent") or "").strip()
+            mk1 = (r.get("Mesto_klijenta") or "").strip()
+            k2 = (r.get("Klijent_2") or "").strip()
+            mk2 = (r.get("Mesto_klijenta_2") or "").strip()
+            dupla_nom = bool(k1 and k1 != "-" and k2 and k2 != "-")
+
+            stavka = {
+                "id": int(r["id"]),
+                "br_posla": (r.get("Br_posla") or "").strip(),
+                "datum": datum_str,
+                "region": reg,
+                "vrsta_posla": (r.get("Vrsta_posla") or "").strip(),
+                "vrsta_robe": (r.get("Vrsta_robe") or "").strip(),
+                "roba": (r.get("Roba") or "").strip(),
+                "klijent": k1,
+                "mesto_klijenta": mk1,
+                "klijent_2": k2,
+                "mesto_klijenta_2": mk2,
+                "dupla_nominacija": dupla_nom,
+                "mesto_kontrole": (r.get("Mesto_kontrole") or "").strip(),
+                "mesto": (r.get("Mesto") or "").strip(),
+                "status_naloga": (r.get("Status_naloga") or "Otvoren").strip(),
+                "izvoz": (r.get("Izvoz") or "").strip(),
+                "napomena": (r.get("Napomena") or "").strip(),
+            }
+
+            if pretraga:
+                objedinjen = normalizuj_kljuc(
+                    " ".join(
+                        [
+                            stavka["br_posla"],
+                            stavka["datum"],
+                            stavka["region"],
+                            stavka["vrsta_posla"],
+                            stavka["vrsta_robe"],
+                            stavka["roba"],
+                            stavka["klijent"],
+                            stavka["mesto_klijenta"],
+                            stavka["klijent_2"],
+                            stavka["mesto_klijenta_2"],
+                            stavka["mesto_kontrole"],
+                            stavka["mesto"],
+                            stavka["status_naloga"],
+                            stavka["izvoz"],
+                            stavka["napomena"],
+                        ]
+                    )
+                )
+                if not all(deo in objedinjen for deo in pretraga.split()):
+                    continue
+
+            rezultat.append(stavka)
+
+        return jsonify({"status": "ok", "nalozi": rezultat}), 200
+    finally:
+        cur.close()
+        conn.close()
 
 
 @app.post("/login")
