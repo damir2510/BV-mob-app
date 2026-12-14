@@ -56,12 +56,11 @@ def login_zaposleni():
             SELECT
                 id,
                 ime_prezime,
-                inicijali,
                 aktivan,
                 korisnicko_ime,
                 lozinka,
                 is_premium,
-                mora_promenu_lozinke
+                region
             FROM zaposleni
             WHERE LOWER(TRIM(korisnicko_ime)) = %s
             LIMIT 1
@@ -95,10 +94,42 @@ def login_zaposleni():
             "status": "ok",
             "id": int(korisnik["id"]),
             "ime_prezime": korisnik.get("ime_prezime") or "",
-            "inicijali": korisnik.get("inicijali") or "",
             "is_premium": bool(korisnik.get("is_premium")),
-            "mora_promenu_lozinke": False,
+            "region": korisnik.get("region") or "",
         }), 200
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.route("/sacuvaj-fcm-token", methods=["POST", "OPTIONS"])
+def sacuvaj_fcm_token():
+    if request.method == "OPTIONS":
+        resp = make_response("", 204)
+        resp.headers["Access-Control-Allow-Origin"] = "*"
+        resp.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+        resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+        return resp
+
+    podaci = request.get_json(silent=True) or {}
+    korisnik_id = podaci.get("user_id") or podaci.get("id")
+    fcm_token = str(podaci.get("fcm_token") or "").strip()
+
+    if not korisnik_id or not fcm_token:
+        return jsonify({"status": "error", "detail": "Nedostaje user_id ili fcm_token."}), 400
+
+    conn = get_conn()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "UPDATE zaposleni SET fcm_token = %s WHERE id = %s",
+            (fcm_token, int(korisnik_id)),
+        )
+        conn.commit()
+        if cur.rowcount == 0:
+            return jsonify({"status": "error", "detail": "Korisnik nije pronađen."}), 404
+
+        return jsonify({"status": "ok"}), 200
     finally:
         cur.close()
         conn.close()
@@ -129,8 +160,7 @@ def promeni_lozinku():
         cur.execute(
             """
             UPDATE zaposleni
-            SET lozinka = %s,
-                mora_promenu_lozinke = 0
+            SET lozinka = %s
             WHERE id = %s
             """,
             (nova_lozinka, int(korisnik_id)),
