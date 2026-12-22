@@ -156,37 +156,45 @@ def get_klijenti():
         cur = conn.cursor(dictionary=True)
         cur.execute(
             """
-            SELECT *
-            FROM Klijenti
-            ORDER BY id DESC
+            SELECT
+                id,
+                klijent,
+                mesto,
+                grupacija,
+                adresa,
+                email,
+                filijala
+            FROM klijenti
+            ORDER BY klijent ASC, id DESC
             """
         )
         redovi = cur.fetchall() or []
         rezultat = []
 
         for r in redovi:
-            naziv = (
-                r.get("Naziv")
-                or r.get("naziv")
-                or r.get("Klijent")
-                or r.get("klijent")
-                or ""
-            ).strip()
-            mesto = (
-                r.get("Mesto")
-                or r.get("mesto")
-                or r.get("Mesto_klijenta")
-                or ""
-            ).strip()
-
             stavka = {
                 "id": int(r["id"]),
-                "naziv": naziv,
-                "mesto": mesto,
+                "klijent": (r.get("klijent") or "").strip(),
+                "mesto": (r.get("mesto") or "").strip(),
+                "grupacija": (r.get("grupacija") or "").strip(),
+                "adresa": (r.get("adresa") or "").strip(),
+                "email": (r.get("email") or "").strip(),
+                "filijala": (r.get("filijala") or "").strip(),
             }
 
             if pretraga:
-                objedinjen = normalizuj_kljuc(f"{naziv} {mesto}")
+                objedinjen = normalizuj_kljuc(
+                    " ".join(
+                        [
+                            stavka["klijent"],
+                            stavka["mesto"],
+                            stavka["grupacija"],
+                            stavka["adresa"],
+                            stavka["email"],
+                            stavka["filijala"],
+                        ]
+                    )
+                )
                 if not all(deo in objedinjen for deo in pretraga.split()):
                     continue
 
