@@ -51,11 +51,72 @@ def add_cors_headers(response):
     return response
 
 
+@app.route("/klijenti", methods=["POST", "OPTIONS"])
+def dodaj_klijenta():
+    if request.method == "OPTIONS":
+        return make_response("", 204)
+
+    data = request.get_json(silent=True) or {}
+    klijent = " ".join(str(data.get("klijent") or "").split()).strip()
+    mesto = " ".join(str(data.get("mesto") or "").split()).strip()
+
+    if not klijent or not mesto:
+        return jsonify({
+            "status": "error",
+            "ok": False,
+            "detail": "Naziv klijenta i mesto su obavezni.",
+            "error": "Naziv klijenta i mesto su obavezni.",
+        }), 400
+
+    klijent_norm = normalizuj_kljuc(klijent)
+    mesto_norm = normalizuj_kljuc(mesto)
+
+    conn = get_conn()
+    cursor = None
+    try:
+        cursor = conn.cursor(dictionary=True)
+
+        # Provera duplikata po oba polja (uključujući dijakritike i višak razmaka)
+        cursor.execute("SELECT id, klijent, mesto FROM klijenti")
+        postojeci_redovi = cursor.fetchall() or []
+        for red in postojeci_redovi:
+            if (
+                normalizuj_kljuc(red.get("klijent")) == klijent_norm
+                and normalizuj_kljuc(red.get("mesto")) == mesto_norm
+            ):
+                return jsonify({
+                    "status": "error",
+                    "ok": False,
+                    "duplicate": True,
+                    "detail": "Klijent sa istim nazivom i mestom već postoji.",
+                    "error": "Klijent sa istim nazivom i mestom već postoji.",
+                }), 409
+
+        cursor.execute(
+            "INSERT INTO klijenti (klijent, mesto) VALUES (%s, %s)",
+            (klijent, mesto),
+        )
+        conn.commit()
+
+        return jsonify({
+            "status": "ok",
+            "ok": True,
+            "id": int(cursor.lastrowid),
+            "klijent": klijent,
+            "mesto": mesto,
+        }), 201
+    finally:
+        if cursor is not None:
+            cursor.close()
+        conn.close()
+
+
 @app.get("/brojevi-posla")
 def get_brojevi_posla():
     pretraga = normalizuj_kljuc(request.args.get("q", ""))
 
     conn = get_conn()
+    cur = None
     try:
         cur = conn.cursor(dictionary=True)
 
@@ -143,7 +204,8 @@ def get_brojevi_posla():
 
         return jsonify({"status": "ok", "nalozi": rezultat}), 200
     finally:
-        cur.close()
+        if cur is not None:
+            cur.close()
         conn.close()
 
 
@@ -152,6 +214,7 @@ def get_klijenti():
     pretraga = normalizuj_kljuc(request.args.get("q", ""))
 
     conn = get_conn()
+    cur = None
     try:
         cur = conn.cursor(dictionary=True)
         cur.execute(
@@ -202,7 +265,8 @@ def get_klijenti():
 
         return jsonify({"status": "ok", "klijenti": rezultat}), 200
     finally:
-        cur.close()
+        if cur is not None:
+            cur.close()
         conn.close()
 
 
@@ -217,6 +281,7 @@ def login_zaposleni():
         return jsonify({"status": "error", "detail": "Unesite korisničko ime i lozinku."}), 400
 
     conn = get_conn()
+    cur = None
     try:
         cur = conn.cursor(dictionary=True)
         cur.execute(
@@ -266,7 +331,8 @@ def login_zaposleni():
             "region": korisnik.get("region") or "",
         }), 200
     finally:
-        cur.close()
+        if cur is not None:
+            cur.close()
         conn.close()
 
 
@@ -287,6 +353,7 @@ def sacuvaj_fcm_token():
         return jsonify({"status": "error", "detail": "Nedostaje user_id ili fcm_token."}), 400
 
     conn = get_conn()
+    cur = None
     try:
         cur = conn.cursor()
         cur.execute(
@@ -299,7 +366,8 @@ def sacuvaj_fcm_token():
 
         return jsonify({"status": "ok"}), 200
     finally:
-        cur.close()
+        if cur is not None:
+            cur.close()
         conn.close()
 
 
@@ -323,6 +391,7 @@ def promeni_lozinku():
         return jsonify({"status": "error", "detail": "Lozinka mora imati između 4 i 8 karaktera."}), 400
 
     conn = get_conn()
+    cur = None
     try:
         cur = conn.cursor()
         cur.execute(
@@ -339,7 +408,8 @@ def promeni_lozinku():
 
         return jsonify({"status": "ok", "message": "Lozinka je uspešno promenjena."}), 200
     finally:
-        cur.close()
+        if cur is not None:
+            cur.close()
         conn.close()
 
 
