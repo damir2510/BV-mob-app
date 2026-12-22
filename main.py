@@ -76,7 +76,6 @@ def dodaj_klijenta():
     try:
         cursor = conn.cursor(dictionary=True)
 
-        # Provera duplikata po oba polja (uključujući dijakritike i višak razmaka)
         cursor.execute("SELECT id, klijent, mesto FROM klijenti")
         postojeci_redovi = cursor.fetchall() or []
         for red in postojeci_redovi:
@@ -108,6 +107,195 @@ def dodaj_klijenta():
     finally:
         if cursor is not None:
             cursor.close()
+        conn.close()
+
+
+@app.get("/nalog-opcije")
+def get_nalog_opcije():
+    conn = get_conn()
+    cur = None
+    try:
+        cur = conn.cursor(dictionary=True)
+
+        cur.execute(
+            """
+            SELECT DISTINCT TRIM(ime_prezime) AS vrednost
+            FROM zaposleni
+            WHERE aktivan = 1 AND TRIM(COALESCE(ime_prezime, '')) <> ''
+            ORDER BY vrednost ASC
+            """
+        )
+        inspektori = [r["vrednost"] for r in (cur.fetchall() or [])]
+
+        def distinct_kolona(kolona):
+            cur.execute(
+                f"""
+                SELECT DISTINCT TRIM({kolona}) AS vrednost
+                FROM Brojevi_posla
+                WHERE TRIM(COALESCE({kolona}, '')) <> ''
+                  AND TRIM({kolona}) <> '-'
+                ORDER BY vrednost ASC
+                """
+            )
+            return [r["vrednost"] for r in (cur.fetchall() or [])]
+
+        return jsonify({
+            "status": "ok",
+            "inspektori": inspektori,
+            "vrste_posla": distinct_kolona("Vrsta_posla"),
+            "vrste_robe": distinct_kolona("Vrsta_robe"),
+            "robe": distinct_kolona("Roba"),
+            "mesta_kontrole": distinct_kolona("Mesto_kontrole"),
+            "mesta": distinct_kolona("Mesto"),
+        }), 200
+    finally:
+        if cur is not None:
+            cur.close()
+        conn.close()
+
+
+def _sledeci_br_posla(cur, godina):
+    cur.execute(
+        """
+        SELECT Br_posla
+        FROM Brojevi_posla
+        WHERE Br_posla LIKE %s
+        FOR UPDATE
+        """,
+        (f"%/{godina}",),
+    )
+    max_br = 0
+    for r in cur.fetchall() or []:
+        raw = str(r.get("Br_posla") or "").strip()
+        if "/" not in raw:
+            continue
+        levo, desno = raw.split("/", 1)
+        if desno.strip() == str(godina) and levo.strip().isdigit():
+            max_br = max(max_br, int(levo.strip()))
+    return f"{max_br + 1}/{godina}"
+
+
+@app.route("/brojevi-posla", methods=["POST", "OPTIONS"])
+def kreiraj_nalog():
+    if request.method == "OPTIONS":
+        return make_response("", 204)
+
+    podaci = request.get_json(silent=True) or {}
+
+    inspektor = " ".join(str(podaci.get("inspektor") or "").split()).strip()
+    vrsta_posla = " ".join(str(podaci.get("vrsta_posla") or "").split()).strip()
+    vrsta_robe = " ".join(str(podaci.get("vrsta_robe") or "").split()).strip()
+    roba = " ".join(str(podaci.get("roba") or "").split()).strip()
+    klijent = " ".join(str(podaci.get("klijent") or "").split()).strip()
+    mesto_klijenta = " ".join(str(podaci.get("mesto_klijenta") or "").split()).strip()
+    mesto_kontrole = " ".join(str(podaci.get("mesto_kontrole") or "").split()).strip()
+    mesto = " ".join(str(podaci.get("mesto") or "").split()).strip()
+    izvoz = "Da" if bool(podaci.get("izvoz")) else "Ne"
+    dupla_nom = bool(podaci.get("dupla_nominacija"))
+    klijent_2 = " ".join(str(podaci.get("klijent_2") or "").split()).strip() if dupla_nom else ""
+    mesto_klijenta_2 = (
+        " ".join(str(podaci.get("mesto_klijenta_2") or "").split()).strip() if dupla_nom else ""
+    )
+    napomena = str(podaci.get("napomena") or "").strip()
+
+    obavezno = {
+        "inspektor": inspektor,
+        "vrsta_posla": vrsta_posla,
+        "vrsta_robe": vrsta_robe,
+        "roba": roba,
+        "klijent": klijent,
+        "mesto_klijenta": mesto_klijenta,
+        "mesto_kontrole": mesto_kontrole,
+        "mesto": mesto,
+    }
+    if dupla_nom and (not klijent_2 or not mesto_klijenta_2):
+        return jsonify({
+            "status": "error",
+            "detail": "Kod duple nominacije su obavezni Klijent 2 i Mesto klijenta 2.",
+        }), 400
+
+    nedostaje = [k for k, v in obavezno.items() if not v]
+    if nedostaje:
+        return jsonify({
+            "status": "error",
+            "detail": f"Popunite obavezna polja: {', '.join(nedostaje)}.",
+        }), 400
+
+    conn = get_conn()
+    cur = None
+    try:
+        conn.start_transaction()
+        cur = conn.cursor(dictionary=True)
+
+        godina = datetime.now().year
+        datum_sql = datetime.now().strftime("%Y-%m-%d")
+
+        for _ in range(5):
+            novi_br_posla = _sledeci_br_posla(cur, godina)
+            try:
+                cur.execute(
+                    """
+                    INSERT INTO Brojevi_posla (
+                        Br_posla,
+                        Datum,
+                        Inspektor,
+                        Vrsta_posla,
+                        Vrsta_robe,
+                        Roba,
+                        Klijent,
+                        Mesto_klijenta,
+                        Klijent_2,
+                        Mesto_klijenta_2,
+                        Mesto_kontrole,
+                        Mesto,
+                        Status_naloga,
+                        Izvoz,
+                        Napomena
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        novi_br_posla,
+                        datum_sql,
+                        inspektor,
+                        vrsta_posla,
+                        vrsta_robe,
+                        roba,
+                        klijent,
+                        mesto_klijenta,
+                        klijent_2 or None,
+                        mesto_klijenta_2 or None,
+                        mesto_kontrole,
+                        mesto,
+                        "Otvoren",
+                        izvoz,
+                        napomena or None,
+                    ),
+                )
+                conn.commit()
+                return jsonify({
+                    "status": "ok",
+                    "id": int(cur.lastrowid),
+                    "br_posla": novi_br_posla,
+                    "status_naloga": "Otvoren",
+                }), 201
+            except mysql.connector.Error as err:
+                if err.errno == 1062:
+                    conn.rollback()
+                    continue
+                conn.rollback()
+                raise
+
+        return jsonify({
+            "status": "error",
+            "detail": "Nije uspelo dodeljivanje jedinstvenog broja posla. Pokušajte ponovo.",
+        }), 409
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        if cur is not None:
+            cur.close()
         conn.close()
 
 
