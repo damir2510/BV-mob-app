@@ -82,7 +82,11 @@ def get_brojevi_posla():
             insp = (r.get("Inspektor") or "").strip()
             reg = mapa_regiona.get(normalizuj_kljuc(insp), "-")
             datum_val = r.get("Datum")
-            datum_str = datum_val.strftime("%d.%m.%Y.") if hasattr(datum_val, "strftime") else str(datum_val or "-")
+            datum_str = (
+                datum_val.strftime("%d.%m.%Y.")
+                if hasattr(datum_val, "strftime")
+                else str(datum_val or "-")
+            )
 
             k1 = (r.get("Klijent") or "").strip()
             mk1 = (r.get("Mesto_klijenta") or "").strip()
@@ -138,6 +142,57 @@ def get_brojevi_posla():
             rezultat.append(stavka)
 
         return jsonify({"status": "ok", "nalozi": rezultat}), 200
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.get("/klijenti")
+def get_klijenti():
+    pretraga = normalizuj_kljuc(request.args.get("q", ""))
+
+    conn = get_conn()
+    try:
+        cur = conn.cursor(dictionary=True)
+        cur.execute(
+            """
+            SELECT *
+            FROM Klijenti
+            ORDER BY id DESC
+            """
+        )
+        redovi = cur.fetchall() or []
+        rezultat = []
+
+        for r in redovi:
+            naziv = (
+                r.get("Naziv")
+                or r.get("naziv")
+                or r.get("Klijent")
+                or r.get("klijent")
+                or ""
+            ).strip()
+            mesto = (
+                r.get("Mesto")
+                or r.get("mesto")
+                or r.get("Mesto_klijenta")
+                or ""
+            ).strip()
+
+            stavka = {
+                "id": int(r["id"]),
+                "naziv": naziv,
+                "mesto": mesto,
+            }
+
+            if pretraga:
+                objedinjen = normalizuj_kljuc(f"{naziv} {mesto}")
+                if not all(deo in objedinjen for deo in pretraga.split()):
+                    continue
+
+            rezultat.append(stavka)
+
+        return jsonify({"status": "ok", "klijenti": rezultat}), 200
     finally:
         cur.close()
         conn.close()
